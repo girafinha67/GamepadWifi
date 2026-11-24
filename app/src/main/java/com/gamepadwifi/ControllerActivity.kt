@@ -9,53 +9,46 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
-import java.net.DatagramPacket
-import java.net.DatagramSocket
-import java.net.InetAddress
-import java.nio.ByteBuffer
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicInteger
+import android.widget.Toast
 
-/** Tela do celular: controle virtual que envia o estado por UDP para o TV Stick. */
+/**
+ * Tela do celular: controle virtual + captura do controle físico (analógicos, botões e touchpad).
+ * O envio de rede fica no Bridge/BridgeService.
+ */
 class ControllerActivity : Activity() {
 
     private lateinit var pad: GamepadView
     private lateinit var statusView: TextView
+    private lateinit var blackView: View
     private val handler = Handler(Looper.getMainLooper())
-    private val io = Executors.newSingleThreadExecutor()
-    private val seq = AtomicInteger(0)
 
-    @Volatile private var socket: DatagramSocket? = null
-    @Volatile private var target: InetAddress? = null
-    @Volatile private var lastPong = 0L
-    @Volatile private var closed = false
+    private var blackout = false
+    private var taps = 0
+    private var lastTap = 0L
 
-    private var pin = 0
-    private var ip = ""
-    private var tick = 0
-
-    private val heartbeat = object : Runnable {
+    private val refresh = object : Runnable {
         override fun run() {
-            if (closed) return
-            sendState(pad.state)
-            if (tick % 10 == 0) sendShort(Protocol.MAGIC_PING)
-            tick++
-
-            val ok = SystemClock.uptimeMillis() - lastPong < 2500
-            statusView.text = if (ok) "● Conectado a $ip" else "○ Sem resposta de $ip — o receptor está ativo no TV Stick?"
+            val ok = Bridge.connected()
+            val pn = Bridge.physicalName
+            var t = if (ok) "● Conectado a ${Bridge.ip}" else "○ Sem resposta de ${Bridge.ip} — receptor ativo no stick?"
+            if (pn != null) t += "  •  🎮 $pn"
+            if (Bridge.debug.isNotEmpty()) t += "  •  ${Bridge.debug}"
+            statusView.text = t
             statusView.setTextColor(if (ok) Color.parseColor("#5BE3A0") else Color.parseColor("#FFB86B"))
-            handler.postDelayed(this, 100)
+            handler.postDelayed(this, 300)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        ip = intent.getStringExtra("ip") ?: ""
-        pin = intent.getIntExtra("pin", 0)
+        val ip = intent.getStringExtra("ip") ?: ""
+        val pin = intent.getIntExtra("pin", 0)
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 28) {
@@ -66,85 +59,101 @@ class ControllerActivity : Activity() {
         }
 
         pad = GamepadView(this)
+        pad.isFocusable = true
+        pad.isFocusableInTouchMode = true
+        pad.onChange = { s -> Bridge.setVirtual(s) }
+        // touchpad / mouse do controle físico (só chega com captura de ponteiro)
+        pad.setOnCapturedPointerListener { _, ev -> PhysicalInput.handleCaptured(ev) }
+
         statusView = TextView(this).apply {
-            textSize = 12f
+            textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor("#FFB86B"))
             text = "Conectando…"
             gravity = Gravity.CENTER
         }
 
+        val moon = TextView(this).apply {
+            text = "🌙 Tela apagada"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#2A2F3A"))
+            val p = (8 * resources.displayMetrics.density).toInt()
+            setPadding(p * 2, p, p * 2, p)
+            setOnClickListener { enterBlackout() }
+        }
+
+        blackView = View(this).apply {
+            setBackgroundColor(Color.BLACK)
+            visibility = View.GONE
+            setOnTouchListener { _, e ->
+                if (e.action == MotionEvent.ACTION_DOWN) {
+                    val now = SystemClock.uptimeMillis()
+                    taps = if (now - lastTap < 600) taps + 1 else 1
+                    lastTap = now
+                    if (taps >= 3) exitBlackout()
+                }
+                true
+            }
+        }
+
         val root = FrameLayout(this)
         root.addView(pad, FrameLayout.LayoutParams(-1, -1))
         root.addView(
             statusView,
-            FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = 6 }
+            FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = 4 }
         )
+        root.addView(
+            moon,
+            FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = 12 }
+        )
+        root.addView(blackView, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         hideBars()
 
-        pad.onChange = { s -> sendState(s) }
-
-        io.execute {
-            try {
-                target = InetAddress.getByName(ip)
-                val s = DatagramSocket()
-                s.soTimeout = 1000
-                socket = s
-                startReceiver(s)
-            } catch (e: Exception) {
-                // o status na tela vai mostrar "sem resposta"
-            }
-        }
-        handler.post(heartbeat)
+        Bridge.virtualOpen = true
+        BridgeService.start(this, ip, pin)
+        handler.post(refresh)
     }
 
-    private fun startReceiver(s: DatagramSocket) {
-        Thread {
-            val buf = ByteArray(32)
-            val p = DatagramPacket(buf, buf.size)
-            while (!closed) {
-                try {
-                    p.length = buf.size
-                    s.receive(p)
-                    if (p.length >= Protocol.SHORT_SIZE) {
-                        val bb = ByteBuffer.wrap(buf, 0, p.length)
-                        if (bb.int == Protocol.MAGIC_PONG && bb.int == pin) {
-                            lastPong = SystemClock.uptimeMillis()
-                        }
-                    }
-                } catch (e: java.net.SocketTimeoutException) {
-                    // continua
-                } catch (e: Exception) {
-                    if (closed) return@Thread
-                }
-            }
-        }.start()
+    // ------------------------------------------------ controle físico (1º plano)
+
+    override fun dispatchKeyEvent(ev: KeyEvent): Boolean {
+        if (PhysicalInput.handleKey(ev)) return true
+        return super.dispatchKeyEvent(ev)
     }
 
-    private fun sendState(s: PadState) {
-        val data = Protocol.encodeState(pin, seq.incrementAndGet(), s)
-        sendBytes(data)
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (PhysicalInput.handleMotion(ev)) return true
+        return super.dispatchGenericMotionEvent(ev)
     }
 
-    private fun sendShort(magic: Int) {
-        sendBytes(Protocol.encodeShort(magic, pin))
+    // ------------------------------------------------------------ tela apagada
+
+    private fun enterBlackout() {
+        blackout = true
+        taps = 0
+        blackView.visibility = View.VISIBLE
+        val lp = window.attributes
+        lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF
+        window.attributes = lp
+        Toast.makeText(this, "Toque 3 vezes na tela para sair", Toast.LENGTH_LONG).show()
     }
 
-    private fun sendBytes(data: ByteArray) {
-        if (closed) return
-        io.execute {
-            val s = socket
-            val t = target
-            if (s != null && t != null) {
-                try {
-                    s.send(DatagramPacket(data, data.size, t, Protocol.PORT))
-                } catch (e: Exception) {
-                    // rede indisponível por um instante; o heartbeat reenvia
-                }
-            }
-        }
+    private fun exitBlackout() {
+        blackout = false
+        blackView.visibility = View.GONE
+        val lp = window.attributes
+        lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        window.attributes = lp
     }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (blackout) exitBlackout() else super.onBackPressed()
+    }
+
+    // ------------------------------------------------------------------- janela
 
     @Suppress("DEPRECATION")
     private fun hideBars() {
@@ -158,31 +167,29 @@ class ControllerActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideBars()
+        if (hasFocus) {
+            hideBars()
+            pad.requestFocus()
+            pad.requestPointerCapture()
+        }
+    }
+
+    override fun onPause() {
+        try {
+            pad.releasePointerCapture()
+        } catch (e: Exception) {
+            // ignora
+        }
+        super.onPause()
     }
 
     override fun onDestroy() {
-        closed = true
-        handler.removeCallbacks(heartbeat)
-        // solta todos os botões no receptor antes de sair
-        val s = socket
-        val t = target
-        if (s != null && t != null) {
-            val data = Protocol.encodeState(pin, seq.incrementAndGet(), PadState())
-            io.execute {
-                try {
-                    s.send(DatagramPacket(data, data.size, t, Protocol.PORT))
-                } catch (e: Exception) {
-                    // ignora
-                }
-                try {
-                    s.close()
-                } catch (e: Exception) {
-                    // ignora
-                }
-            }
-        }
-        io.shutdown()
+        handler.removeCallbacks(refresh)
+        Bridge.virtualOpen = false
+        Bridge.setVirtual(PadState())
+        // se o modo automático estiver desligado, encerra o serviço junto com a tela
+        val auto = getSharedPreferences("gamepadwifi", MODE_PRIVATE).getBoolean("auto", false)
+        if (!auto) BridgeService.stop(this)
         super.onDestroy()
     }
 }

@@ -10,9 +10,10 @@ android {
     defaultConfig {
         applicationId = "com.gamepadwifi"
         minSdk = 26
-        targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        // 33: evita a exigência de "tipo" de serviço em primeiro plano do Android 14
+        targetSdk = 33
+        versionCode = 3
+        versionName = "1.1.1"
     }
 
     buildTypes {

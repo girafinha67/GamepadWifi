@@ -15,6 +15,7 @@ data class PadState(
 
 object Protocol {
     const val PORT = 9876
+    const val CURSOR_PORT = 9877 // servidor -> overlay do cursor (dentro do stick)
 
     const val MAGIC_STATE = 0x47504144 // "GPAD"
     const val MAGIC_PING = 0x50494E47  // "PING"
@@ -39,11 +40,14 @@ object Protocol {
     const val DOWN = 1 shl 14
     const val LEFT = 1 shl 15
     const val RIGHT = 1 shl 16
+    const val CLICK = 1 shl 17    // clique do mouse (touchpad)
 
-    const val STATE_SIZE = 22
+    // magic, pin, seq, buttons (4x4) + 6 bytes de eixos + 2 shorts do ponteiro
+    const val STATE_SIZE = 26
     const val SHORT_SIZE = 8
 
-    fun encodeState(pin: Int, seq: Int, s: PadState): ByteArray =
+    /** dx/dy: movimento do touchpad desde o último envio, em milésimos da largura do touchpad. */
+    fun encodeState(pin: Int, seq: Int, s: PadState, dx: Int = 0, dy: Int = 0): ByteArray =
         ByteBuffer.allocate(STATE_SIZE)
             .putInt(MAGIC_STATE)
             .putInt(pin)
@@ -55,6 +59,8 @@ object Protocol {
             .put(s.ry.toByte())
             .put(s.l2.toByte())
             .put(s.r2.toByte())
+            .putShort(dx.toShort())
+            .putShort(dy.toShort())
             .array()
 
     fun encodeShort(magic: Int, pin: Int): ByteArray =

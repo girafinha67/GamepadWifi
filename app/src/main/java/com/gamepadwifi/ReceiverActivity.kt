@@ -25,10 +25,11 @@ class ReceiverActivity : Activity() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun pin(): Int {
-        var p = prefs.getInt("pin", 0)
+        // chave própria (a antiga "pin" era número aqui e texto na tela do controle: isso derrubava o app ao abrir)
+        var p = prefs.getInt("receiver_pin", 0)
         if (p == 0) {
             p = 1000 + java.util.Random().nextInt(9000)
-            prefs.edit().putInt("pin", p).apply()
+            prefs.edit().putInt("receiver_pin", p).apply()
         }
         return p
     }
@@ -112,7 +113,12 @@ class ReceiverActivity : Activity() {
         }.start()
     }
 
+    @Suppress("DEPRECATION")
     private fun start() {
+        val dm = android.util.DisplayMetrics()
+        windowManager.defaultDisplay.getRealMetrics(dm)
+        val sw = dm.widthPixels
+        val sh = dm.heightPixels
         btnStart.isEnabled = false
         tvLog.text = ""
         setStatus("Ativando…")
@@ -120,7 +126,15 @@ class ReceiverActivity : Activity() {
             try {
                 quitLocal()
                 Thread.sleep(500)
-                AdbLauncher.startServer(this, pin()) { m -> log(m) }
+                AdbLauncher.startServer(this, pin(), sw, sh) { m -> log(m) }
+                // ponteiro do mouse (overlay) fica ativo junto com o receptor
+                runOnUiThread {
+                    try {
+                        startForegroundService(android.content.Intent(this, CursorOverlayService::class.java))
+                    } catch (e: Exception) {
+                        log("Não consegui iniciar o ponteiro: ${e.message}")
+                    }
+                }
                 Thread.sleep(1500)
                 val ok = pingLocal()
                 if (ok) {

@@ -8,15 +8,17 @@ import android.view.MotionEvent
 import java.lang.reflect.Method
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 
 /**
  * Servidor que roda NO TV STICK com permissão de "shell" (iniciado via ADB local pelo
- * ReceiverActivity, usando: app_process / com.gamepadwifi.InputServer <PIN>).
+ * ReceiverActivity, usando: app_process / com.gamepadwifi.InputServer <PIN> <LARGURA> <ALTURA>).
  *
- * Ele recebe o estado do controle por UDP e injeta eventos de gamepad (botões + analógicos)
- * no sistema Android, do mesmo jeito que o scrcpy injeta toques e teclas.
+ * Recebe o estado do controle por UDP e injeta no Android:
+ *  - eventos de gamepad (botões + analógicos)
+ *  - eventos de mouse (touchpad), com a posição do cursor enviada ao overlay do app
  */
 object InputServer {
 
@@ -24,6 +26,18 @@ object InputServer {
     private lateinit var injectMethod: Method
     private var pin = 0
     private var prev = PadState()
+
+    // Ponteiro (mouse)
+    private var screenW = 1920f
+    private var screenH = 1080f
+    private var cx = 960f
+    private var cy = 540f
+    private var clickHeld = false
+    private var mouseDownTime = 0L
+    private var lastPointer = 0L
+    private var cursorVisible = false
+    private var cursorSocket: DatagramSocket? = null
+    private var cursorAddr: InetAddress? = null
 
     /** bit do botão -> keycode Android */
     private val KEYS = arrayOf(
@@ -50,10 +64,14 @@ object InputServer {
     fun main(args: Array<String>) {
         val p = args.getOrNull(0)?.toIntOrNull()
         if (p == null) {
-            println("uso: InputServer <pin>")
+            println("uso: InputServer <pin> [largura] [altura]")
             return
         }
         pin = p
+        screenW = (args.getOrNull(1)?.toFloatOrNull() ?: 1920f)
+        screenH = (args.getOrNull(2)?.toFloatOrNull() ?: 1080f)
+        cx = screenW / 2f
+        cy = screenH / 2f
 
         try {
             setupInjector()
@@ -70,7 +88,13 @@ object InputServer {
             return
         }
         socket.soTimeout = 500
-        println("InputServer ativo na porta ${Protocol.PORT}")
+        try {
+            cursorSocket = DatagramSocket()
+            cursorAddr = InetAddress.getByName("127.0.0.1")
+        } catch (t: Throwable) {
+            println("Sem socket do cursor: $t")
+        }
+        println("InputServer ativo na porta ${Protocol.PORT} (tela ${screenW.toInt()}x${screenH.toInt()})")
 
         val buf = ByteArray(64)
         val pkt = DatagramPacket(buf, buf.size)
@@ -93,6 +117,7 @@ object InputServer {
                     socket.send(DatagramPacket(reply, reply.size, pkt.address, pkt.port))
                 } else if (magic == Protocol.MAGIC_QUIT) {
                     release()
+                    notifyCursor(false)
                     socket.close()
                     println("InputServer encerrado")
                     System.exit(0)
@@ -108,6 +133,9 @@ object InputServer {
                     val ry = bb.get().toInt()
                     val l2 = bb.get().toInt() and 0xFF
                     val r2 = bb.get().toInt() and 0xFF
+                    val dx = bb.short.toInt()
+                    val dy = bb.short.toInt()
+                    if (dx != 0 || dy != 0) movePointer(dx, dy)
                     apply(PadState(buttons, lx, ly, rx, ry, l2, r2))
                 }
                 lastRx = now
@@ -118,6 +146,10 @@ object InputServer {
                 }
             } catch (t: Throwable) {
                 println("Erro: $t")
+            }
+            // some com o cursor depois de 4s parado
+            if (cursorVisible && SystemClock.uptimeMillis() - lastPointer > 4000) {
+                notifyCursor(false)
             }
         }
     }
@@ -148,6 +180,7 @@ object InputServer {
     }
 
     private fun release() {
+        setClick(false)
         apply(PadState())
     }
 
@@ -159,6 +192,9 @@ object InputServer {
                     sendKey(m[1], (s.buttons and m[0]) != 0)
                 }
             }
+            if ((changed and Protocol.CLICK) != 0) {
+                setClick((s.buttons and Protocol.CLICK) != 0)
+            }
         }
         if (s.lx != prev.lx || s.ly != prev.ly || s.rx != prev.rx || s.ry != prev.ry ||
             s.l2 != prev.l2 || s.r2 != prev.r2
@@ -167,6 +203,8 @@ object InputServer {
         }
         prev = s
     }
+
+    // ------------------------------------------------------------- gamepad
 
     private fun sendKey(code: Int, down: Boolean) {
         val now = SystemClock.uptimeMillis()
@@ -208,5 +246,70 @@ object InputServer {
         )
         inject(ev)
         ev.recycle()
+    }
+
+    // --------------------------------------------------------------- mouse
+
+    private fun movePointer(dx: Int, dy: Int) {
+        val k = screenW / 1000f * 1.6f
+        cx = (cx + dx * k).coerceIn(0f, screenW - 1f)
+        cy = (cy + dy * k).coerceIn(0f, screenH - 1f)
+        lastPointer = SystemClock.uptimeMillis()
+        if (clickHeld) {
+            sendMouse(MotionEvent.ACTION_MOVE, MotionEvent.BUTTON_PRIMARY)
+        } else {
+            sendMouse(MotionEvent.ACTION_HOVER_MOVE, 0)
+        }
+        notifyCursor(true)
+    }
+
+    private fun setClick(down: Boolean) {
+        if (down == clickHeld) return
+        clickHeld = down
+        lastPointer = SystemClock.uptimeMillis()
+        if (down) {
+            sendMouse(MotionEvent.ACTION_DOWN, MotionEvent.BUTTON_PRIMARY)
+            sendMouse(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_PRIMARY)
+        } else {
+            sendMouse(MotionEvent.ACTION_BUTTON_RELEASE, 0)
+            sendMouse(MotionEvent.ACTION_UP, 0)
+        }
+        notifyCursor(true)
+    }
+
+    private fun sendMouse(action: Int, buttons: Int) {
+        val now = SystemClock.uptimeMillis()
+        if (action == MotionEvent.ACTION_DOWN) mouseDownTime = now
+        val props = MotionEvent.PointerProperties()
+        props.id = 0
+        props.toolType = MotionEvent.TOOL_TYPE_MOUSE
+
+        val c = MotionEvent.PointerCoords()
+        c.clear()
+        c.x = cx
+        c.y = cy
+        c.pressure = if (buttons != 0) 1f else 0f
+        c.size = 1f
+
+        val ev = MotionEvent.obtain(
+            if (mouseDownTime == 0L) now else mouseDownTime, now, action, 1,
+            arrayOf(props), arrayOf(c),
+            0, buttons, 1f, 1f, -1, 0, InputDevice.SOURCE_MOUSE, 0
+        )
+        inject(ev)
+        ev.recycle()
+    }
+
+    /** Avisa o overlay do app (no stick) onde desenhar o ponteiro. */
+    private fun notifyCursor(visible: Boolean) {
+        cursorVisible = visible
+        val s = cursorSocket ?: return
+        val a = cursorAddr ?: return
+        try {
+            val b = "${cx.toInt()} ${cy.toInt()} ${if (visible) 1 else 0}".toByteArray()
+            s.send(DatagramPacket(b, b.size, a, Protocol.CURSOR_PORT))
+        } catch (t: Throwable) {
+            // sem overlay ouvindo: tudo bem
+        }
     }
 }

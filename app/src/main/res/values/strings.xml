@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">GamePad Wi-Fi</string>
+    <string name="a11y_desc">Permite que os botões do controle conectado por Bluetooth sejam enviados ao TV Stick mesmo com a tela apagada ou com outro app aberto. Só lê botões de controles de jogo.</string>
 </resources>
