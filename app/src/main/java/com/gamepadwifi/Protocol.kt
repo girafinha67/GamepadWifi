@@ -22,6 +22,25 @@ object Protocol {
     const val MAGIC_PONG = 0x504F4E47  // "PONG"
     const val MAGIC_QUIT = 0x51554954  // "QUIT"
 
+    // ---- Espelhamento de tela (celular -> TV) ----
+    const val MIRROR_PORT = 9878                   // TCP, aberto pela tela de espelhamento da TV
+    const val MAGIC_MIRROR_OPEN = 0x4D495252       // "MIRR": UDP 9876 -> InputServer abre a tela na TV
+    const val MAGIC_MIRROR_HELLO = 0x4D484C4F      // "MHLO": primeira mensagem do celular no TCP
+    const val MIRROR_VERSION = 1
+    const val FRAME_HEADER = 13                    // tipo(1) + pts(8) + tamanho(4)
+
+    // pacotes celular -> TV
+    const val F_VCONFIG = 1   // largura(4) altura(4) + SPS/PPS do H.264
+    const val F_VKEY = 2      // quadro de vídeo completo (IDR)
+    const val F_VDELTA = 3    // quadro de vídeo normal
+    const val F_ACONFIG = 4   // taxa(4) canais(4)
+    const val F_APCM = 5      // áudio PCM 16 bits, sem compressão (zero atraso de codec)
+    const val F_PING = 6      // pts = relógio do celular (ms)
+
+    // mensagens TV -> celular
+    const val R_KEYREQ = 1    // peça um quadro completo (perda/atraso)
+    const val R_PONG = 2      // devolve o relógio do PING (8 bytes)
+
     // Bits dos botões (layout PS4 -> posições equivalentes do controle Xbox)
     const val CROSS = 1 shl 0     // X  -> A
     const val CIRCLE = 1 shl 1    // O  -> B

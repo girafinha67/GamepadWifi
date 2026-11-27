@@ -115,6 +115,8 @@ object InputServer {
                 if (magic == Protocol.MAGIC_PING) {
                     val reply = Protocol.encodeShort(Protocol.MAGIC_PONG, pin)
                     socket.send(DatagramPacket(reply, reply.size, pkt.address, pkt.port))
+                } else if (magic == Protocol.MAGIC_MIRROR_OPEN) {
+                    openMirrorScreen()
                 } else if (magic == Protocol.MAGIC_QUIT) {
                     release()
                     notifyCursor(false)
@@ -151,6 +153,17 @@ object InputServer {
             if (cursorVisible && SystemClock.uptimeMillis() - lastPointer > 4000) {
                 notifyCursor(false)
             }
+        }
+    }
+
+    /** O celular pediu espelhamento: abre a tela de recepção na TV (este processo tem permissão de shell). */
+    private fun openMirrorScreen() {
+        try {
+            Runtime.getRuntime().exec(
+                arrayOf("am", "start", "-n", "com.gamepadwifi/com.gamepadwifi.MirrorReceiverActivity")
+            )
+        } catch (t: Throwable) {
+            println("Nao consegui abrir a tela de espelhamento: $t")
         }
     }
 

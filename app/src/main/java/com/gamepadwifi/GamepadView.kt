@@ -2,9 +2,12 @@ package com.gamepadwifi
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.Shader
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
@@ -23,16 +26,19 @@ class GamepadView(context: Context) : View(context) {
         const val RECT = 1
         const val ROUND = 2
 
-        const val COL_BG = 0xFF0E1116.toInt()
-        const val COL_OFF = 0xFF2A2F3A.toInt()
-        const val COL_ON = 0xFF5C6BC0.toInt()
-        const val COL_BASE = 0xFF1B2029.toInt()
-        const val COL_RING = 0xFF3A4152.toInt()
-        const val COL_TEXT = 0xFFE6E9F0.toInt()
+        const val COL_BG_TOP = 0xFF0E1220.toInt()
+        const val COL_BG_BOT = 0xFF06070B.toInt()
+        const val COL_KEY_TOP = 0xFF2C3348.toInt()
+        const val COL_KEY_BOT = 0xFF1A1F2E.toInt()
+        const val COL_ON_TOP = 0xFF9AA6FF.toInt()
+        const val COL_ON_BOT = 0xFF5B6CF0.toInt()
+        const val COL_TEXT = 0xFFE9ECF5.toInt()
+        const val COL_DIM = 0xFF7D879E.toInt()
+        const val COL_GLOW = 0xFF7C8CFF.toInt()
         const val COL_CROSS = 0xFF6AA9FF.toInt()
         const val COL_CIRCLE = 0xFFFF6B6B.toInt()
         const val COL_SQUARE = 0xFFE58BD6.toInt()
-        const val COL_TRIANGLE = 0xFF5BE3A0.toInt()
+        const val COL_TRIANGLE = 0xFF3EE6A5.toInt()
     }
 
     private class Btn(val bit: Int, val label: String, val kind: Int) {
@@ -87,9 +93,11 @@ class GamepadView(context: Context) : View(context) {
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = COL_TEXT
         textAlign = Paint.Align.CENTER
-        isFakeBoldText = true
+        typeface = Fonts.displaySemi
     }
     private val path = Path()
+    private val tmp = RectF()
+    private var bgPaint = Paint()
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         val fw = w.toFloat()
@@ -133,64 +141,146 @@ class GamepadView(context: Context) : View(context) {
         rsY = 0.74f * fh
         stickR = 0.16f * fh
 
-        text.textSize = fh * 0.045f
-        stroke.strokeWidth = fh * 0.012f
+        text.textSize = fh * 0.042f
+        stroke.strokeWidth = fh * 0.010f
+
+        bgPaint = Paint().apply {
+            shader = LinearGradient(0f, 0f, 0f, fh, COL_BG_TOP, COL_BG_BOT, Shader.TileMode.CLAMP)
+        }
     }
 
     // ---------------------------------------------------------------- desenho
 
     override fun onDraw(c: Canvas) {
-        c.drawColor(COL_BG)
+        c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+        drawAmbient(c)
         for (b in btns) drawBtn(c, b)
         drawDpad(c)
         drawStick(c, lsX, lsY, lvx, lvy)
         drawStick(c, rsX, rsY, rvx, rvy)
+        // marca discreta
+        text.color = 0x33FFFFFF
+        text.textSize = height * 0.030f
+        c.drawText("GAMEPAD  Wi-Fi", width / 2f, height * 0.955f, text)
+        text.color = COL_TEXT
     }
 
-    private fun drawLabel(c: Canvas, label: String, x: Float, y: Float) {
-        c.drawText(label, x, y - (text.ascent() + text.descent()) / 2f, text)
+    /** Dois brilhos suaves atrás de cada analógico, para dar profundidade. */
+    private fun drawAmbient(c: Canvas) {
+        for (p in arrayOf(floatArrayOf(lsX, lsY), floatArrayOf(rsX, rsY))) {
+            fill.shader = RadialGradient(
+                p[0], p[1], stickR * 2.2f,
+                intArrayOf(0x227C8CFF, 0x00000000), null, Shader.TileMode.CLAMP
+            )
+            c.drawCircle(p[0], p[1], stickR * 2.2f, fill)
+        }
+        fill.shader = null
     }
+
+    private fun glow(c: Canvas, cx: Float, cy: Float, r: Float, color: Int) {
+        for (i in 4 downTo 1) {
+            fill.color = (color and 0x00FFFFFF) or ((14 * (5 - i)) shl 24)
+            c.drawCircle(cx, cy, r + i * r * 0.10f, fill)
+        }
+    }
+
+    private fun drawLabel(c: Canvas, label: String, x: Float, y: Float, size: Float, color: Int) {
+        text.textSize = size
+        text.color = color
+        c.drawText(label, x, y - (text.ascent() + text.descent()) / 2f, text)
+        text.color = COL_TEXT
+    }
+
+    private fun keyShader(top: Float, bottom: Float, on: Boolean): LinearGradient =
+        LinearGradient(
+            0f, top, 0f, bottom,
+            if (on) COL_ON_TOP else COL_KEY_TOP,
+            if (on) COL_ON_BOT else COL_KEY_BOT,
+            Shader.TileMode.CLAMP
+        )
 
     private fun drawBtn(c: Canvas, b: Btn) {
         val on = (state.buttons and b.bit) != 0
-        fill.color = if (on) COL_ON else COL_OFF
+        val fh = height.toFloat()
         when (b.kind) {
             RECT -> {
-                c.drawRoundRect(b.rect, 18f, 18f, fill)
-                drawLabel(c, b.label, b.rect.centerX(), b.rect.centerY())
+                val r = b.rect
+                val small = b.bit == Protocol.SHARE || b.bit == Protocol.OPTIONS
+                val radius = if (small) r.height() / 2f else fh * 0.035f
+                if (on) {
+                    fill.shader = null
+                    fill.color = 0x337C8CFF
+                    tmp.set(r.left - 6f, r.top - 6f, r.right + 6f, r.bottom + 6f)
+                    c.drawRoundRect(tmp, radius + 6f, radius + 6f, fill)
+                }
+                fill.shader = keyShader(r.top, r.bottom, on)
+                c.drawRoundRect(r, radius, radius, fill)
+                fill.shader = null
+                stroke.color = if (on) 0xCCFFFFFF.toInt() else 0x33FFFFFF
+                stroke.strokeWidth = fh * 0.004f
+                c.drawRoundRect(r, radius, radius, stroke)
+                drawLabel(
+                    c, b.label, r.centerX(), r.centerY(),
+                    if (small) fh * 0.030f else fh * 0.045f,
+                    if (on) 0xFF06080C.toInt() else COL_TEXT
+                )
             }
             ROUND -> {
+                if (on) glow(c, b.cx, b.cy, b.rad, COL_GLOW)
+                fill.shader = RadialGradient(
+                    b.cx - b.rad * 0.3f, b.cy - b.rad * 0.4f, b.rad * 1.5f,
+                    if (on) COL_ON_TOP else COL_KEY_TOP, if (on) COL_ON_BOT else COL_KEY_BOT,
+                    Shader.TileMode.CLAMP
+                )
                 c.drawCircle(b.cx, b.cy, b.rad, fill)
-                drawLabel(c, b.label, b.cx, b.cy)
+                fill.shader = null
+                stroke.color = if (on) 0xCCFFFFFF.toInt() else 0x33FFFFFF
+                stroke.strokeWidth = fh * 0.004f
+                c.drawCircle(b.cx, b.cy, b.rad, stroke)
+                drawLabel(c, b.label, b.cx, b.cy, b.rad * 0.62f, if (on) 0xFF06080C.toInt() else COL_TEXT)
             }
             else -> {
+                val col = faceColor(b.bit)
+                if (on) glow(c, b.cx, b.cy, b.rad, col)
+                fill.shader = RadialGradient(
+                    b.cx - b.rad * 0.3f, b.cy - b.rad * 0.4f, b.rad * 1.5f,
+                    if (on) (col and 0x00FFFFFF) or 0x66000000 else COL_KEY_TOP,
+                    if (on) (col and 0x00FFFFFF) or 0x33000000 else COL_KEY_BOT,
+                    Shader.TileMode.CLAMP
+                )
                 c.drawCircle(b.cx, b.cy, b.rad, fill)
-                drawSymbol(c, b)
+                fill.shader = null
+                stroke.color = (col and 0x00FFFFFF) or (if (on) 0xFF000000.toInt() else 0x66000000)
+                stroke.strokeWidth = fh * 0.006f
+                c.drawCircle(b.cx, b.cy, b.rad, stroke)
+                drawSymbol(c, b, col)
             }
         }
     }
 
-    private fun drawSymbol(c: Canvas, b: Btn) {
+    private fun faceColor(bit: Int): Int = when (bit) {
+        Protocol.CROSS -> COL_CROSS
+        Protocol.CIRCLE -> COL_CIRCLE
+        Protocol.SQUARE -> COL_SQUARE
+        else -> COL_TRIANGLE
+    }
+
+    private fun drawSymbol(c: Canvas, b: Btn, col: Int) {
         val r = b.rad
-        stroke.strokeWidth = r * 0.16f
+        stroke.strokeWidth = r * 0.15f
+        stroke.color = col
         when (b.bit) {
             Protocol.CROSS -> {
-                stroke.color = COL_CROSS
-                val k = r * 0.4f
+                val k = r * 0.38f
                 c.drawLine(b.cx - k, b.cy - k, b.cx + k, b.cy + k, stroke)
                 c.drawLine(b.cx - k, b.cy + k, b.cx + k, b.cy - k, stroke)
             }
-            Protocol.CIRCLE -> {
-                stroke.color = COL_CIRCLE
-                c.drawCircle(b.cx, b.cy, r * 0.4f, stroke)
-            }
+            Protocol.CIRCLE -> c.drawCircle(b.cx, b.cy, r * 0.38f, stroke)
             Protocol.SQUARE -> {
-                stroke.color = COL_SQUARE
-                val k = r * 0.38f
+                val k = r * 0.36f
                 c.drawRect(b.cx - k, b.cy - k, b.cx + k, b.cy + k, stroke)
             }
             Protocol.TRIANGLE -> {
-                stroke.color = COL_TRIANGLE
                 path.reset()
                 path.moveTo(b.cx, b.cy - r * 0.42f)
                 path.lineTo(b.cx + r * 0.44f, b.cy + r * 0.32f)
@@ -199,34 +289,91 @@ class GamepadView(context: Context) : View(context) {
                 c.drawPath(path, stroke)
             }
         }
-        stroke.strokeWidth = height * 0.012f
+        stroke.strokeWidth = height * 0.010f
     }
 
     private fun drawDpad(c: Canvas) {
-        val half = dpadR * 0.31f
+        val half = dpadR * 0.33f
+        val fh = height.toFloat()
         val bits = intArrayOf(Protocol.UP, Protocol.DOWN, Protocol.LEFT, Protocol.RIGHT)
         val rects = arrayOf(
-            RectF(dpadX - half, dpadY - dpadR, dpadX + half, dpadY),
-            RectF(dpadX - half, dpadY, dpadX + half, dpadY + dpadR),
-            RectF(dpadX - dpadR, dpadY - half, dpadX, dpadY + half),
-            RectF(dpadX, dpadY - half, dpadX + dpadR, dpadY + half)
+            RectF(dpadX - half, dpadY - dpadR, dpadX + half, dpadY - half * 0.2f),
+            RectF(dpadX - half, dpadY + half * 0.2f, dpadX + half, dpadY + dpadR),
+            RectF(dpadX - dpadR, dpadY - half, dpadX - half * 0.2f, dpadY + half),
+            RectF(dpadX + half * 0.2f, dpadY - half, dpadX + dpadR, dpadY + half)
         )
-        fill.color = COL_OFF
-        c.drawRoundRect(dpadX - half, dpadY - half, dpadX + half, dpadY + half, 8f, 8f, fill)
+        // base redonda escura
+        fill.shader = RadialGradient(
+            dpadX, dpadY, dpadR * 1.15f, 0xFF161B28.toInt(), 0xFF0B0E16.toInt(), Shader.TileMode.CLAMP
+        )
+        c.drawCircle(dpadX, dpadY, dpadR * 1.12f, fill)
+        fill.shader = null
+        stroke.color = 0x22FFFFFF
+        stroke.strokeWidth = fh * 0.004f
+        c.drawCircle(dpadX, dpadY, dpadR * 1.12f, stroke)
+
         for (i in 0 until 4) {
-            fill.color = if ((state.buttons and bits[i]) != 0) COL_ON else COL_OFF
-            c.drawRoundRect(rects[i], 14f, 14f, fill)
+            val on = (state.buttons and bits[i]) != 0
+            fill.shader = keyShader(rects[i].top, rects[i].bottom, on)
+            c.drawRoundRect(rects[i], fh * 0.02f, fh * 0.02f, fill)
+            fill.shader = null
+            // seta
+            fill.color = if (on) 0xFF06080C.toInt() else COL_DIM
+            val r = rects[i]
+            val s = half * 0.55f
+            path.reset()
+            when (i) {
+                0 -> { val y = r.top + half * 0.9f; path.moveTo(dpadX, y - s); path.lineTo(dpadX + s, y + s * 0.5f); path.lineTo(dpadX - s, y + s * 0.5f) }
+                1 -> { val y = r.bottom - half * 0.9f; path.moveTo(dpadX, y + s); path.lineTo(dpadX + s, y - s * 0.5f); path.lineTo(dpadX - s, y - s * 0.5f) }
+                2 -> { val x = r.left + half * 0.9f; path.moveTo(x - s, dpadY); path.lineTo(x + s * 0.5f, dpadY + s); path.lineTo(x + s * 0.5f, dpadY - s) }
+                else -> { val x = r.right - half * 0.9f; path.moveTo(x + s, dpadY); path.lineTo(x - s * 0.5f, dpadY + s); path.lineTo(x - s * 0.5f, dpadY - s) }
+            }
+            path.close()
+            c.drawPath(path, fill)
         }
     }
 
     private fun drawStick(c: Canvas, cx: Float, cy: Float, vx: Float, vy: Float) {
-        fill.color = COL_BASE
+        val fh = height.toFloat()
+        // base
+        fill.shader = RadialGradient(
+            cx, cy, stickR, 0xFF0B0E16.toInt(), 0xFF181D2B.toInt(), Shader.TileMode.CLAMP
+        )
         c.drawCircle(cx, cy, stickR, fill)
-        stroke.color = COL_RING
+        fill.shader = null
+        stroke.color = 0x33FFFFFF
+        stroke.strokeWidth = fh * 0.005f
         c.drawCircle(cx, cy, stickR, stroke)
+        // marcas ao redor
+        fill.color = 0x33FFFFFF
+        for (i in 0 until 12) {
+            val a = Math.toRadians(i * 30.0)
+            c.drawCircle(
+                cx + (Math.cos(a) * stickR * 0.86).toFloat(),
+                cy + (Math.sin(a) * stickR * 0.86).toFloat(),
+                fh * 0.0045f, fill
+            )
+        }
+        // manete
         val active = vx != 0f || vy != 0f
-        fill.color = if (active) COL_ON else COL_OFF
-        c.drawCircle(cx + vx * stickR * 0.55f, cy + vy * stickR * 0.55f, stickR * 0.45f, fill)
+        val kx = cx + vx * stickR * 0.55f
+        val ky = cy + vy * stickR * 0.55f
+        val kr = stickR * 0.46f
+        if (active) glow(c, kx, ky, kr, COL_GLOW)
+        fill.shader = RadialGradient(
+            kx - kr * 0.35f, ky - kr * 0.45f, kr * 1.6f,
+            if (active) COL_ON_TOP else 0xFF3A4260.toInt(),
+            if (active) COL_ON_BOT else 0xFF1C2132.toInt(),
+            Shader.TileMode.CLAMP
+        )
+        c.drawCircle(kx, ky, kr, fill)
+        fill.shader = null
+        stroke.color = if (active) 0xAAFFFFFF.toInt() else 0x33FFFFFF
+        stroke.strokeWidth = fh * 0.004f
+        c.drawCircle(kx, ky, kr, stroke)
+        stroke.color = 0x22FFFFFF
+        c.drawCircle(kx, ky, kr * 0.62f, stroke)
+        stroke.strokeWidth = fh * 0.010f
     }
 
     // ----------------------------------------------------------------- toque

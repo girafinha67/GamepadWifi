@@ -1,4 +1,4 @@
-# GamePad Wi-Fi  (v1.1)
+# GamePad Wi-Fi  (v1.2)
 
 Um app só, para os dois aparelhos.
 
@@ -6,6 +6,26 @@ Um app só, para os dois aparelhos.
 **TV Stick** → "Modo receptor": injeta no Android os botões, analógicos e o **mouse** (touchpad), com ponteiro desenhado na tela.
 
 > ⚠️ Escrito sem poder compilar nem testar em aparelho. Se o build der erro ou algo não responder, me mande a mensagem/foto.
+
+## Novidades da 1.2
+- **Visual totalmente novo**: tema escuro com degradês, cartões, botões e interruptores próprios, ícones vetoriais e fontes embutidas (Poppins + Chakra Petch). Controle virtual redesenhado (brilho ao apertar, analógicos e direcional com relevo). Telas da TV com letras grandes e foco de controle remoto.
+- **Espelhamento de tela via Wi-Fi (novo)**: o celular manda a tela e o **som interno** para a TV.
+  - Vídeo H.264 por hardware, até 1440p / 60 fps (3 níveis: Equilibrado, Alta, Máxima). A TV informa o que o decodificador dela aguenta e o app ajusta sozinho.
+  - Áudio em PCM sem compressão (nenhum codec no meio) tocando em modo de baixa latência.
+  - Latência baixa de verdade: sem buffer, sem quadros B, e se a rede engasgar o app descarta quadros velhos e pede um novo, em vez de acumular atraso. Retrato/paisagem acompanham a rotação do celular.
+  - A tela de espelhamento **abre sozinha na TV** (o receptor ativo no stick faz isso). Também dá para abrir manualmente: Modo receptor -> "Abrir tela de espelhamento".
+
+### Como usar o espelhamento
+1. TV: ative o receptor (passo 3 abaixo). Anote IP e PIN.
+2. Celular: IP + PIN -> **Iniciar espelhamento** -> permita a captura de tela e o áudio.
+3. Para encerrar: botão "Parar" no app/notificação, ou Voltar no controle remoto da TV.
+
+### Limites do espelhamento (Android)
+- Áudio interno exige **Android 10+** no celular. Sem isso, vai só imagem.
+- Apps que bloqueiam captura (Netflix, bancos, alguns jogos) aparecem pretos e/ou mudos.
+- "Zero atraso" não existe em Wi-Fi: o esperado é algo em torno de 60-150 ms, melhor com celular e TV no Wi-Fi 5 GHz e perto do roteador. Se engasgar, use "Equilibrado".
+- O celular continua tocando som local; abaixe o volume dele se quiser só o da TV.
+- Depende do receptor ativo na TV (ADB). Sem ele, abra a tela de espelhamento manualmente na TV antes.
 
 ## Novidades da 1.1
 - Controle físico (Bluetooth) no celular: botões, analógicos, gatilhos e direcional.
@@ -74,3 +94,7 @@ Se já tinha a 1.0, instale por cima.
 - `ReceiverActivity.kt` + `AdbLauncher.kt` – ativação no stick
 - `InputServer.kt` – roda no stick com permissão shell e injeta gamepad + mouse
 - `CursorOverlayService.kt` – desenha o ponteiro na TV
+- `Ui.kt` – sistema de design (cores, fontes, cartões, botões, toggle)
+- `MirrorService.kt` – celular: captura tela + áudio, codifica e envia (TCP porta 9878)
+- `MirrorReceiverActivity.kt` – TV: decodifica o vídeo na tela e toca o áudio
+- `MirrorState.kt` – qualidades e estado do espelhamento

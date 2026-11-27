@@ -1,8 +1,7 @@
 package com.gamepadwifi
 
 import android.app.Activity
-import android.graphics.Color
-import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -14,6 +13,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 
@@ -23,8 +23,10 @@ import android.widget.Toast
  */
 class ControllerActivity : Activity() {
 
+    private lateinit var ui: Ui
     private lateinit var pad: GamepadView
-    private lateinit var statusView: TextView
+    private lateinit var statusText: TextView
+    private lateinit var statusDot: View
     private lateinit var blackView: View
     private val handler = Handler(Looper.getMainLooper())
 
@@ -36,17 +38,19 @@ class ControllerActivity : Activity() {
         override fun run() {
             val ok = Bridge.connected()
             val pn = Bridge.physicalName
-            var t = if (ok) "● Conectado a ${Bridge.ip}" else "○ Sem resposta de ${Bridge.ip} — receptor ativo no stick?"
-            if (pn != null) t += "  •  🎮 $pn"
+            var t = if (ok) "Conectado  •  ${Bridge.ip}" else "Sem resposta de ${Bridge.ip}. Receptor ativo na TV?"
+            if (pn != null) t += "  •  $pn"
             if (Bridge.debug.isNotEmpty()) t += "  •  ${Bridge.debug}"
-            statusView.text = t
-            statusView.setTextColor(if (ok) Color.parseColor("#5BE3A0") else Color.parseColor("#FFB86B"))
+            statusText.text = t
+            statusText.setTextColor(if (ok) Theme.TEXT else Theme.WARN)
+            (statusDot.background as? GradientDrawable)?.setColor(if (ok) Theme.OK else Theme.WARN)
             handler.postDelayed(this, 300)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ui = Ui(this)
         val ip = intent.getStringExtra("ip") ?: ""
         val pin = intent.getIntExtra("pin", 0)
 
@@ -65,26 +69,37 @@ class ControllerActivity : Activity() {
         // touchpad / mouse do controle físico (só chega com captura de ponteiro)
         pad.setOnCapturedPointerListener { _, ev -> PhysicalInput.handleCaptured(ev) }
 
-        statusView = TextView(this).apply {
-            textSize = 11f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#FFB86B"))
-            text = "Conectando…"
-            gravity = Gravity.CENTER
+        // pílula de estado
+        statusDot = ui.dot(Theme.WARN, 8)
+        statusText = ui.text("Conectando…", 11f, Theme.WARN, Fonts.displaySemi)
+        val pill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = ui.shape(0xCC0B0E16.toInt(), 20f, Theme.STROKE, 1f)
+            setPadding(ui.dp(12), ui.dp(6), ui.dp(14), ui.dp(6))
+            addView(statusDot, ui.lp(ui.dp(8), ui.dp(8), r = 8))
+            addView(statusText)
         }
 
-        val moon = TextView(this).apply {
-            text = "🌙 Tela apagada"
-            textSize = 12f
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#2A2F3A"))
-            val p = (8 * resources.displayMetrics.density).toInt()
-            setPadding(p * 2, p, p * 2, p)
+        // botão de tela apagada
+        val moon = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = ui.stateful(
+                ui.shape(0xCC141824.toInt(), 20f, Theme.STROKE, 1f),
+                ui.shape(Theme.SURFACE_PRESSED, 20f, Theme.ACCENT, 1f),
+                ui.shape(Theme.SURFACE_PRESSED, 20f, Theme.ACCENT, 2f)
+            )
+            setPadding(ui.dp(14), ui.dp(8), ui.dp(16), ui.dp(8))
+            isClickable = true
+            isFocusable = true
+            addView(ui.icon(R.drawable.ic_moon, 15, Theme.TEXT), ui.lp(ui.dp(15), ui.dp(15), r = 8))
+            addView(ui.text("Tela apagada", 11.5f, Theme.TEXT, Fonts.displaySemi))
             setOnClickListener { enterBlackout() }
         }
 
         blackView = View(this).apply {
-            setBackgroundColor(Color.BLACK)
+            setBackgroundColor(0xFF000000.toInt())
             visibility = View.GONE
             setOnTouchListener { _, e ->
                 if (e.action == MotionEvent.ACTION_DOWN) {
@@ -100,12 +115,12 @@ class ControllerActivity : Activity() {
         val root = FrameLayout(this)
         root.addView(pad, FrameLayout.LayoutParams(-1, -1))
         root.addView(
-            statusView,
-            FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = 4 }
+            pill,
+            FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = ui.dp(6) }
         )
         root.addView(
             moon,
-            FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = 12 }
+            FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = ui.dp(12) }
         )
         root.addView(blackView, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)

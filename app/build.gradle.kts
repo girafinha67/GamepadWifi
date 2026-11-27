@@ -12,8 +12,8 @@ android {
         minSdk = 26
         // 33: evita a exigência de "tipo" de serviço em primeiro plano do Android 14
         targetSdk = 33
-        versionCode = 3
-        versionName = "1.1.1"
+        versionCode = 4
+        versionName = "1.2.0"
     }
 
     buildTypes {
